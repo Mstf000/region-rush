@@ -204,6 +204,7 @@ summary{cursor:pointer;color:var(--ink)}
     <div class="acts"><button class="go" id="create">Create match</button></div>
     <form id="joinForm" class="acts"><input class="txt" id="joinCode" autocomplete="off" maxlength="5" placeholder="Match code" aria-label="Match code"><button>Join</button></form>
     <p id="lobbyMsg" class="msg" aria-live="polite"></p>
+    <p class="small" style="margin-top:12px">Version 6</p>
   </div>
 </main>
 
@@ -211,7 +212,7 @@ summary{cursor:pointer;color:var(--ink)}
 <div id="ov" hidden><div class="card" id="card"></div></div>
 
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-<script src="core.js?v=5"></script>
+<script src="core.js?v=6"></script>
 <script>
 {
 const $ = (s) => document.querySelector(s);
@@ -571,7 +572,8 @@ ax.onclick = () => { S.autoX = !S.autoX; ax.setAttribute('aria-pressed', S.autoX
 // ponytail: no server referee, each phone times itself and reports; fine for friends, add a db-backed referee if cheating matters
 let room = null, roomState = 'loading', NR = null, ON = null;
 // same shape as the Claude room (presence / peers / onPeers / leave): each side keeps its state as a retained
-// message on its own topic, and the broker clears it (last will) when that side disconnects
+// message on its own topic. No last will: phones drop the socket whenever the app goes to the background
+// (e.g. to send the code on WhatsApp), and the match must survive that. Only Menu / leaving clears it.
 // ponytail: public broker, anyone who guesses a match code can read that match's board; fine for a game, own broker if that matters
 const BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 function relayRoom() {
@@ -579,11 +581,11 @@ function relayRoom() {
   const fail = (friendly) => Object.assign(new Error(friendly), { friendly });
   return { join: (name, host) => new Promise((resolve, reject) => {
     const base = 'regionrush/v1/' + name + '/', mineT = base + (host ? 'h' : 'g'), oppT = base + (host ? 'g' : 'h');
-    const client = mqtt.connect(BROKER, { clean: true, connectTimeout: 10000, reconnectPeriod: 2000, will: { topic: mineT, payload: '', retain: true, qos: 1 } });
+    const client = mqtt.connect(BROKER, { clean: true, connectTimeout: 10000, reconnectPeriod: 1500 });
     let mine = {}, opp = null, settled = false, closed = false;
     const hs = [];
     const fire = () => { const ps = api.peers(); hs.forEach((h) => h({ peers: ps })); };
-    const send = () => { if (!closed && client.connected) client.publish(mineT, JSON.stringify(mine), { retain: true, qos: 1 }); };
+    const send = () => { if (!closed && client.connected && mine.rr) client.publish(mineT, JSON.stringify(mine), { retain: true, qos: 1 }); };
     const settle = (ok, why) => { if (settled) return; settled = true; clearTimeout(slow); if (ok) resolve(api); else { closed = true; client.end(true); reject(fail(why)); } };
     const api = {
       presence: async (patch) => { mine = { ...mine, ...patch }; for (const k in patch) if (patch[k] === null) delete mine[k]; send(); fire(); },
@@ -595,14 +597,19 @@ function relayRoom() {
       client.subscribe(oppT, { qos: 1 });
       send();
       if (host) settle(true);
-      else setTimeout(() => settle(!!opp, 'No match with that code. Check it with your friend.'), 5000);
+      else setTimeout(() => settle(!!opp, 'No match with that code. Make sure your friend created it and both of you reloaded the page.'), 8000);
     });
     client.on('message', (t, buf) => {
       const text = buf.toString();
       if (!text) { opp = null; return fire(); }
-      try { const d = JSON.parse(text); if (d && typeof d === 'object') { opp = d; if (!host) settle(true); fire(); } } catch (e) {}
+      try { const d = JSON.parse(text); if (d && typeof d === 'object' && d.rr) { opp = d; if (!host) settle(true); fire(); } } catch (e) {}
     });
     client.on('error', () => settle(false, 'Could not connect. Check your internet and try again.'));
+    // back from another app or the network returned: reconnect now instead of waiting for the library's timer
+    const wake = () => { if (!closed && !client.connected && !client.reconnecting) client.reconnect(); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+    window.addEventListener('online', wake);
+    setInterval(wake, 5000);
     const slow = setTimeout(() => settle(false, 'Connecting took too long. Check your internet and try again.'), 15000);
   }) };
 }
@@ -634,7 +641,7 @@ async function enterMatch(code, host) {
   NR = r;
   onlineSend({ rr: 1, name: S.nick || 'Player', host, round: 0, board: '', stars: 0, strikes: 0, state: 'play', want: 0 });
   NR.onPeers(onlineSync, () => { if (ON === me) msg('Connection lost. Go back and join again.'); });
-  msg(host ? `Send this code to your friend:<br><b>${code}</b><br>Waiting for them to join. You'll start at level ${num(nextLevel())}.` : 'Looking for the match…');
+  msg(host ? `Send this code to your friend:<br><b>${code}</b><br>Waiting for them to join. You'll start at level ${num(nextLevel())}.` : 'Found the match. Starting as soon as the host has the page open…');
 }
 function leaveRoom() { if (NR) NR.leave().catch(() => {}); NR = null; ON = null; }
 function onlineSend(patch) { if (NR) NR.presence(patch).catch(() => {}); }
