@@ -92,7 +92,7 @@ summary{cursor:pointer;color:var(--ink)}
 .meter{flex:1;height:10px;border-radius:5px;background:var(--panel);overflow:hidden}
 .meter i{display:block;height:100%;width:0;background:var(--bad);transition:width .4s}
 .board{display:grid;aspect-ratio:1;width:min(92vw,calc(100svh - 290px),600px);background:var(--edge);border:6px solid var(--edge);border-radius:18px;box-shadow:0 10px 0 #160b20,0 18px 40px #0007;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
-.c{border-style:solid;border-color:var(--edge);border-radius:0;padding:0;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;background-image:linear-gradient(160deg,#ffffff2e,#ffffff00 55%,#0000001a)}
+.c{border:0;box-shadow:inset 0 0 0 .5px #2b1a3a1f;border-radius:0;padding:0;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;background-image:linear-gradient(160deg,#ffffff2e,#ffffff00 55%,#0000001a)}
 .c:hover{filter:brightness(1.08)}
 .c.bad{background-image:repeating-linear-gradient(45deg,#ff5a5fc0 0 5px,transparent 5px 10px)}
 .c.hf::after{content:"";position:absolute;inset:2px;border:3px solid var(--hint);border-radius:6px;pointer-events:none}
@@ -204,7 +204,7 @@ summary{cursor:pointer;color:var(--ink)}
     <div class="acts"><button class="go" id="create">Create match</button></div>
     <form id="joinForm" class="acts"><input class="txt" id="joinCode" autocomplete="off" maxlength="5" placeholder="Match code" aria-label="Match code"><button>Join</button></form>
     <p id="lobbyMsg" class="msg" aria-live="polite"></p>
-    <p class="small" style="margin-top:12px">Version 7</p>
+    <p class="small" style="margin-top:12px">Version 8</p>
   </div>
 </main>
 
@@ -212,7 +212,7 @@ summary{cursor:pointer;color:var(--ink)}
 <div id="ov" hidden><div class="card" id="card"></div></div>
 
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-<script src="core.js?v=7"></script>
+<script src="core.js?v=8"></script>
 <script>
 {
 const $ = (s) => document.querySelector(s);
@@ -249,11 +249,7 @@ function dailyPuzzle() { const d = today(), p = makePuzzle(8, d, 2, 3); p.seed =
 let G = null, ticker = 0;
 
 function newPlayer(puz, side, name) {
-  const { n, reg } = puz, T = 3, t = 0.5;
-  const bw = reg.map((g, i) => { const r = Math.floor(i / n), c = i % n;
-    const w = (j, edge) => (edge || reg[j] !== g ? T : t) + 'px';
-    return [w(i - n, r === 0), w(i + 1, c === n - 1), w(i + n, r === n - 1), w(i - 1, c === 0)].join(' '); });
-  return { puz, side, name, board: side.querySelector('.board'), cells: Array(n * n).fill(0), undo: [], pen: 0, hints: 0, doneAt: null, last: -1, hint: null, bw };
+  return { puz, side, name, board: side.querySelector('.board'), cells: Array(puz.n * puz.n).fill(0), undo: [], pen: 0, hints: 0, doneAt: null, last: -1, hint: null };
 }
 
 function render(p) {
@@ -267,7 +263,7 @@ function render(p) {
     let inner = v === 2 ? token : v === 1 ? X_SVG('x') : auto.has(i) ? '<i class="dot"></i>' : '';
     if (target.has(i) && h.act === 'star' && v !== 2) inner = `<span class="ghost" style="display:contents">${token}</span>`;
     if (target.has(i) && h.act === 'x' && v !== 1) inner = X_SVG('x ghost');
-    return `<button class="c${v === 2 ? ' pc' : ''}${bad.has(i) ? ' bad' : ''}${i === p.last ? ' new' : ''}${focus.has(i) ? ' hf' : ''}${target.has(i) ? ' ht' : ''}" data-i="${i}" style="background-color:${PAL[colorIdx(p.puz, reg[i])]};border-width:${p.bw[i]}" aria-label="Row ${Math.floor(i / n) + 1} column ${i % n + 1}, ${word[v]}">${inner}</button>`;
+    return `<button class="c${v === 2 ? ' pc' : ''}${bad.has(i) ? ' bad' : ''}${i === p.last ? ' new' : ''}${focus.has(i) ? ' hf' : ''}${target.has(i) ? ' ht' : ''}" data-i="${i}" style="background-color:${PAL[colorIdx(p.puz, reg[i])]}" aria-label="Row ${Math.floor(i / n) + 1} column ${i % n + 1}, ${word[v]}">${inner}</button>`;
   }).join('');
   const prog = p.side.querySelector('.prog');
   if (prog) prog.textContent = pieces.size + '/' + n + ' stars';
