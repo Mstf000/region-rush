@@ -204,7 +204,7 @@ summary{cursor:pointer;color:var(--ink)}
     <div class="acts"><button class="go" id="create">Create match</button></div>
     <form id="joinForm" class="acts"><input class="txt" id="joinCode" autocomplete="off" maxlength="5" placeholder="Match code" aria-label="Match code"><button>Join</button></form>
     <p id="lobbyMsg" class="msg" aria-live="polite"></p>
-    <p class="small" style="margin-top:12px">Version 6</p>
+    <p class="small" style="margin-top:12px">Version 7</p>
   </div>
 </main>
 
@@ -212,7 +212,7 @@ summary{cursor:pointer;color:var(--ink)}
 <div id="ov" hidden><div class="card" id="card"></div></div>
 
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-<script src="core.js?v=6"></script>
+<script src="core.js?v=7"></script>
 <script>
 {
 const $ = (s) => document.querySelector(s);
@@ -713,8 +713,7 @@ function onlineSync() {
     if (!ON.round || (ON.want === ON.round + 1 && o.want === ON.round + 1)) {
       const level = ON.round ? Math.min(MAX_LEVEL, ON.level + 1) : nextLevel();
       ON.round++;
-      onlineSend({ round: ON.round, level });
-      return beginRound(level);
+      return beginRound(level); // sends round + level + reset state together, so no stale 'solved' leaks into the new level
     }
   } else if (!ON.host && o.host) {
     const level = +o.level, round = +o.round;
@@ -722,7 +721,7 @@ function onlineSync() {
   } else if (!G) {
     return msg(ON.host ? 'Someone else made a match with this code. Go back and create a new one.' : 'No match with that code yet. Check it with your friend.');
   }
-  if (!G || G.mode !== 'online' || +o.round !== ON.round || ON.myState === undefined) return;
+  if (!G || G.mode !== 'online' || G.level !== ON.level || +o.round !== ON.round || +o.level !== ON.level || ON.myState === undefined) return;
   const st = o.state === 'solved' || o.state === 'out' ? o.state : 'play';
   if (st !== 'play' && ON.oppState === 'play') {
     ON.oppState = st; ON.oppTime = Math.max(0, Math.floor(+o.time) || 0);
