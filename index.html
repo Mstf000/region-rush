@@ -210,8 +210,8 @@ summary{cursor:pointer;color:var(--ink)}
 <main id="play" hidden><div id="toast" role="status" hidden></div><div id="boards"></div></main>
 <div id="ov" hidden><div class="card" id="card"></div></div>
 
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="core.js?v=4"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="core.js?v=5"></script>
 <script>
 {
 const $ = (s) => document.querySelector(s);
@@ -570,45 +570,47 @@ ax.onclick = () => { S.autoX = !S.autoX; ax.setAttribute('aria-pressed', S.autoX
 // ---- online 1v1: one named live room per match code; each side shares its own state as presence ----
 // ponytail: no server referee, each phone times itself and reports; fine for friends, add a db-backed referee if cheating matters
 let room = null, roomState = 'loading', NR = null, ON = null;
-function peerRoom() {
-  if (!window.Peer) return null;
+// same shape as the Claude room (presence / peers / onPeers / leave): each side keeps its state as a retained
+// message on its own topic, and the broker clears it (last will) when that side disconnects
+// ponytail: public broker, anyone who guesses a match code can read that match's board; fine for a game, own broker if that matters
+const BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+function relayRoom() {
+  if (!window.mqtt) return null;
   const fail = (friendly) => Object.assign(new Error(friendly), { friendly });
   return { join: (name, host) => new Promise((resolve, reject) => {
-    const peer = host ? new Peer('regionrush-' + name) : new Peer();
-    let conn = null, mine = {}, opp = null, settled = false;
+    const base = 'regionrush/v1/' + name + '/', mineT = base + (host ? 'h' : 'g'), oppT = base + (host ? 'g' : 'h');
+    const client = mqtt.connect(BROKER, { clean: true, connectTimeout: 10000, reconnectPeriod: 2000, will: { topic: mineT, payload: '', retain: true, qos: 1 } });
+    let mine = {}, opp = null, settled = false, closed = false;
     const hs = [];
     const fire = () => { const ps = api.peers(); hs.forEach((h) => h({ peers: ps })); };
-    const send = () => { if (conn && conn.open) conn.send(mine); };
-    const wire = (c) => {
-      conn = c;
-      c.on('open', () => { send(); if (!settled) { settled = true; resolve(api); } });
-      c.on('data', (d) => { if (d && typeof d === 'object') { opp = d; fire(); } });
-      c.on('close', () => { if (conn === c) { conn = null; opp = null; fire(); } });
-    };
+    const send = () => { if (!closed && client.connected) client.publish(mineT, JSON.stringify(mine), { retain: true, qos: 1 }); };
+    const settle = (ok, why) => { if (settled) return; settled = true; clearTimeout(slow); if (ok) resolve(api); else { closed = true; client.end(true); reject(fail(why)); } };
     const api = {
       presence: async (patch) => { mine = { ...mine, ...patch }; for (const k in patch) if (patch[k] === null) delete mine[k]; send(); fire(); },
       peers: () => [{ peer: 'me', sameTab: true, isMe: true, kind: 'viewer', presence: mine }, ...(opp ? [{ peer: 'opp', sameTab: false, isMe: false, kind: 'viewer', presence: opp }] : [])],
       onPeers: (h) => { hs.push(h); setTimeout(fire); return () => {}; },
-      leave: async () => { try { peer.destroy(); } catch (e) {} },
+      leave: async () => { if (closed) return; closed = true; client.publish(mineT, '', { retain: true, qos: 1 }, () => client.end()); },
     };
-    peer.on('open', () => {
-      if (host) { settled = true; resolve(api); peer.on('connection', (c) => { if (conn && conn.open) return c.close(); wire(c); }); }
-      else wire(peer.connect('regionrush-' + name, { reliable: true }));
+    client.on('connect', () => {
+      client.subscribe(oppT, { qos: 1 });
+      send();
+      if (host) settle(true);
+      else setTimeout(() => settle(!!opp, 'No match with that code. Check it with your friend.'), 5000);
     });
-    peer.on('error', (e) => {
-      const why = e.type === 'peer-unavailable' ? 'No match with that code. Check it with your friend.'
-        : e.type === 'unavailable-id' ? 'That match code is taken. Create a new match.'
-        : 'Could not connect. Check your internet and try again.';
-      if (!settled) { settled = true; try { peer.destroy(); } catch (x) {} reject(fail(why)); } else msg(why);
+    client.on('message', (t, buf) => {
+      const text = buf.toString();
+      if (!text) { opp = null; return fire(); }
+      try { const d = JSON.parse(text); if (d && typeof d === 'object') { opp = d; if (!host) settle(true); fire(); } } catch (e) {}
     });
-    setTimeout(() => { if (!settled) { settled = true; try { peer.destroy(); } catch (x) {} reject(fail('Connecting took too long. Try again.')); } }, 15000);
+    client.on('error', () => settle(false, 'Could not connect. Check your internet and try again.'));
+    const slow = setTimeout(() => settle(false, 'Connecting took too long. Check your internet and try again.'), 15000);
   }) };
 }
 const CODE_CH = 'abcdefghjkmnpqrstuvwxyz23456789';
 const msg = (html) => { $('#lobbyMsg').innerHTML = html; };
 const NO_ROOM = 'Online play could not connect. Check your internet connection and reload the page.';
-// inside a Claude page use its live room; on a normal website connect the two phones directly (PeerJS)
-(window.claude?.use ? window.claude.use('room') : Promise.resolve(peerRoom()))
+// inside a Claude page use its live room; on a normal website relay through a public MQTT broker (works on any network)
+(window.claude?.use ? window.claude.use('room') : Promise.resolve(relayRoom()))
   .then((r) => { room = r; roomState = r ? 'ok' : 'none'; }, () => { roomState = 'none'; });
 $('#nick').value = S.nick || '';
 $('#onlineBtn').onclick = () => { msg(roomState === 'none' ? NO_ROOM : ''); $('#title').textContent = '1v1 online'; show('lobby'); };
